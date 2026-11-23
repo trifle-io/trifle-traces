@@ -15,7 +15,8 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned: the pinned ruby/setup-ruby has no prebuilt Ruby 3.0 for ubuntu-26.04.
+    runs-on: ubuntu-24.04
     env:
       POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/trifle_traces_test
     services:
