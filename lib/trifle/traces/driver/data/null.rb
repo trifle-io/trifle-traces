@@ -34,6 +34,14 @@ module Trifle
             nil
           end
 
+          def artifact_size(_record, name:)
+            nil
+          end
+
+          def read_artifact_range(_record, name:, first:, last:)
+            raise Trifle::Traces::Error, "artifact #{name.inspect} is not stored"
+          end
+
           def delete(_record)
             nil
           end

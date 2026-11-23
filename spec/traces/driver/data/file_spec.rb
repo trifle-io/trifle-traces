@@ -16,6 +16,10 @@ RSpec.describe Trifle::Traces::Driver::Data::File do
     let(:driver) { described_class.new(path: @root, gzip: true) }
   end
 
+  it_behaves_like 'a size-limited data driver' do
+    let(:build) { ->(**limits) { described_class.new(path: @root, gzip: true, **limits) } }
+  end
+
   %i[live deferred].each do |mode|
     it "removes #{mode} attachment sources while preserving the filesystem copy" do
       source = File.join(@root, 'source.txt')

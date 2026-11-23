@@ -40,8 +40,39 @@ module Trifle
             io.string
           end
 
+          # Inflates in bounded steps when a limit is set, so a small archive
+          # cannot expand without limit.
           def gunzip(body)
-            Zlib::GzipReader.new(StringIO.new(body)).read
+            reader = Zlib::GzipReader.new(StringIO.new(body))
+            @max_part_inflated_bytes ? bounded_read(reader, @max_part_inflated_bytes) : reader.read
+          ensure
+            reader&.close
+          end
+
+          def bounded_read(reader, limit)
+            inflated = +''
+            while (chunk = reader.read(65_536))
+              inflated << chunk
+              next unless inflated.bytesize > limit
+
+              raise Trifle::Traces::TooLarge, "trace part inflates beyond the #{limit} byte limit"
+            end
+            inflated
+          end
+
+          def check_part_size!(size)
+            return unless @max_part_bytes && size > @max_part_bytes
+
+            raise Trifle::Traces::TooLarge,
+                  "trace part is #{size} bytes, over the #{@max_part_bytes} byte limit"
+          end
+
+          # Storage must return exactly the bytes that were asked for.
+          def exact!(body, name, first, last)
+            return body if body && body.bytesize == last - first + 1
+
+            raise Trifle::Traces::Error,
+                  "storage returned #{body.to_s.bytesize} bytes for bytes #{first}-#{last} of #{name.inspect}"
           end
         end
       end

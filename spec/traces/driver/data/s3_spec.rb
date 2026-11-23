@@ -106,6 +106,12 @@ RSpec.describe Trifle::Traces::Driver::Data::S3 do
         let(:driver) { described_class.new(client: client, buckets: buckets, gzip: true) }
       end
 
+      it_behaves_like 'a size-limited data driver' do
+        let(:build) do
+          ->(**limits) { described_class.new(client: client, buckets: buckets, gzip: true, **limits) }
+        end
+      end
+
       %i[live deferred].each do |mode|
         it "keeps uploaded #{mode} artifacts readable after removing their local sources" do
           Dir.mktmpdir do |dir|

@@ -31,6 +31,9 @@ module Trifle
   module Traces
     class Error < StandardError; end
 
+    # A payload part exceeded a configured size limit.
+    class TooLarge < Error; end
+
     def self.default
       @default ||= Configuration.new
     end
@@ -112,6 +115,16 @@ module Trifle
 
     def self.read_artifact(record, name, config: nil)
       (config || default).data_driver.read_artifact(record, name: name)
+    end
+
+    # Stored size of an artifact in bytes, or nil when it does not exist.
+    def self.artifact_size(record, name, config: nil)
+      (config || default).data_driver.artifact_size(record, name: name)
+    end
+
+    # Stored bytes first..last (inclusive) of an artifact, without reading the rest.
+    def self.read_artifact_range(record, name, first, last, config: nil)
+      (config || default).data_driver.read_artifact_range(record, name: name, first: first, last: last)
     end
   end
 end

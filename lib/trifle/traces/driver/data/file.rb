@@ -15,9 +15,11 @@ module Trifle
 
           attr_accessor :path
 
-          def initialize(path:, gzip: false)
+          def initialize(path:, gzip: false, max_part_bytes: nil, max_part_inflated_bytes: nil)
             @path = path
             @gzip = gzip
+            @max_part_bytes = max_part_bytes
+            @max_part_inflated_bytes = max_part_inflated_bytes
           end
 
           def self.setup!(path:)
@@ -43,7 +45,9 @@ module Trifle
           end
 
           def read_part(record, part:)
-            unpack_entries(::File.binread(file_path(record, part_name(part))))
+            target = file_path(record, part_name(part))
+            check_part_size!(::File.size(target))
+            unpack_entries(::File.binread(target))
           end
 
           def read(record)
@@ -52,6 +56,18 @@ module Trifle
 
           def read_artifact(record, name:)
             ::File.binread(file_path(record, ::File.join('artifacts', name)))
+          end
+
+          # Stored size in bytes, or nil when the artifact does not exist.
+          def artifact_size(record, name:)
+            target = file_path(record, ::File.join('artifacts', name))
+            ::File.file?(target) ? ::File.size(target) : nil
+          end
+
+          # Stored bytes first..last (inclusive), without reading the rest.
+          def read_artifact_range(record, name:, first:, last:)
+            target = file_path(record, ::File.join('artifacts', name))
+            exact!(::File.binread(target, last - first + 1, first), name, first, last)
           end
 
           def delete(record)

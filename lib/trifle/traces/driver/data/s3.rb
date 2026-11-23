@@ -19,11 +19,14 @@ module Trifle
 
           attr_accessor :client, :buckets, :prefix
 
-          def initialize(client:, buckets:, prefix: 'traces', gzip: false)
+          def initialize(client:, buckets:, prefix: 'traces', gzip: false, # rubocop:disable Metrics/ParameterLists
+                         max_part_bytes: nil, max_part_inflated_bytes: nil)
             @client = client
             @buckets = Array(buckets)
             @prefix = prefix
             @gzip = gzip
+            @max_part_bytes = max_part_bytes
+            @max_part_inflated_bytes = max_part_inflated_bytes
           end
 
           # Creates one lifecycle expiration rule per retention class on
@@ -75,7 +78,9 @@ module Trifle
           end
 
           def read_part(record, part:)
-            unpack_entries(get(record, part_name(part)))
+            name = part_name(part)
+            check_part_size!(size(record, name)) if @max_part_bytes
+            unpack_entries(get(record, name))
           end
 
           def read(record)
@@ -84,6 +89,26 @@ module Trifle
 
           def read_artifact(record, name:)
             get(record, "artifacts/#{name}")
+          end
+
+          # Stored size in bytes, or nil when the artifact does not exist.
+          def artifact_size(record, name:)
+            size(record, "artifacts/#{name}")
+          rescue StandardError => e
+            # aws-sdk-s3 is not a dependency, so match its errors by name.
+            raise unless e.class.name.to_s.match?(/NotFound|NoSuchKey/)
+
+            nil
+          end
+
+          # Stored bytes first..last (inclusive), fetched with a Range request.
+          def read_artifact_range(record, name:, first:, last:)
+            body = client.get_object(
+              bucket: record.bucket_name,
+              key: object_key(record, "artifacts/#{name}"),
+              range: "bytes=#{first}-#{last}"
+            ).body.read
+            exact!(body, name, first, last)
           end
 
           def delete(record)
@@ -97,6 +122,13 @@ module Trifle
 
           def object_key(record, name)
             "#{record.retention}/#{prefix}/#{record.key}/#{record.reference}/#{name}"
+          end
+
+          def size(record, name)
+            client.head_object(
+              bucket: record.bucket_name,
+              key: object_key(record, name)
+            ).content_length
           end
 
           def get(record, name)

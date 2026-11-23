@@ -132,6 +132,18 @@ result = Trifle::Traces.search(
 entries = Trifle::Traces.payload(record) # all parts, in order
 ```
 
+Large artifacts can be read in pieces instead of all at once. Offsets are
+inclusive byte positions of the stored file:
+
+```ruby
+size = Trifle::Traces.artifact_size(record, 'video.mp4') # nil when missing
+chunk = Trifle::Traces.read_artifact_range(record, 'video.mp4', 0, 1_048_575)
+```
+
+The File and S3 drivers accept `max_part_bytes` and `max_part_inflated_bytes`
+to refuse oversized payload parts with `Trifle::Traces::TooLarge`. Both are
+unlimited by default.
+
 `duration` is elapsed monotonic time in integer milliseconds. `counters`
 contains totals by entry state and type plus `max_level`. Search selects traces
 that started in the half-open interval `first_at >= from` and `first_at < to`;

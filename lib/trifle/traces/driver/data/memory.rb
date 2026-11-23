@@ -42,6 +42,20 @@ module Trifle
             @artifacts[record.reference].fetch(name)
           end
 
+          # Stored size in bytes, or nil when the artifact does not exist.
+          def artifact_size(record, name:)
+            @artifacts[record.reference][name]&.bytesize
+          end
+
+          # Stored bytes first..last (inclusive).
+          def read_artifact_range(record, name:, first:, last:)
+            body = @artifacts[record.reference].fetch(name).byteslice(first, last - first + 1)
+            return body if body && body.bytesize == last - first + 1
+
+            raise Trifle::Traces::Error,
+                  "storage returned #{body.to_s.bytesize} bytes for bytes #{first}-#{last} of #{name.inspect}"
+          end
+
           def delete(record)
             @parts.delete(record.reference)
             @artifacts.delete(record.reference)
