@@ -5,24 +5,21 @@ module Trifle
     module Middleware
       class Sidekiq
         include ::Sidekiq::ServerMiddleware if const_defined?('::Sidekiq::ServerMiddleware')
+        include Lifecycle
 
-        def call(worker, job, _queue)
-          Trifle::Traces.tracer = tracer_for(job: job, worker: worker)
-          yield
-        rescue => e # rubocop:disable Style/RescueStandardError
-          Trifle::Traces.tracer&.trace("Exception: #{e}", state: :error)
-          Trifle::Traces.tracer&.fail!
-          raise e
-        ensure
-          Trifle::Traces.tracer&.wrapup
+        def call(worker, job, _queue, &perform)
+          with_bound_tracer(-> { tracer_for(job: job, worker: worker) }, &perform)
         end
 
         def tracer_for(job:, worker: nil)
           return nil unless job['tracer_key']
 
-          Trifle::Traces.default.tracer_class.new(
-            key: job['tracer_key'], meta: job['args'], mode: job['tracer_mode'] || worker_default_mode(worker)
-          )
+          config = Traces.default
+          config.record_operation('Sidekiq trace startup') do
+            config.tracer_class.new(
+              key: job['tracer_key'], meta: job['args'], mode: job['tracer_mode'] || worker_default_mode(worker)
+            )
+          end
         end
 
         private

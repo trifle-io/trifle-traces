@@ -4,7 +4,7 @@ module Trifle
   module Traces
     # Optional activity tracking, independent of user lifecycle callbacks.
     module Stats
-      def self.track(record, config)
+      def self.track(record, config, trace_config: nil)
         return unless config
 
         Trifle::Stats.track(
@@ -12,6 +12,8 @@ module Trifle
           values: values(record)
         )
       rescue StandardError => e
+        return trace_config.handle_recording_error(e, 'stats tracking') if trace_config&.error_mode
+
         warn "Trifle::Traces trace=#{record.reference} stats tracking failed: #{e.class}: #{e.message}"
       end
 

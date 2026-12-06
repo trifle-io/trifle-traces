@@ -29,12 +29,17 @@ module Trifle
         record.reference
       end
 
+      def finalized?
+        @finalized
+      end
+
       def liftoff
         return unless persistence? && live?
 
         drain
         write_part
         index_driver.create(record)
+        true
       rescue StandardError => e
         handle_error(e, :liftoff)
       end
@@ -43,32 +48,49 @@ module Trifle
         return unless persistence? && live?
 
         drain
-        return if @pending.empty? && @pending_artifacts.empty?
+        return if pending_empty? && !@index_update_pending
 
-        write_part
+        write_part unless pending_empty?
+        @index_update_pending = true
         index_driver.update(record)
+        @index_update_pending = false
+        true
       rescue StandardError => e
         handle_error(e, :bump)
       end
 
       def wrapup
-        return unless persistence? || config.stats_config
-        return ignore_wrapup if tracer.ignore
-
-        finalize_record
-        persistence? ? persist_wrapup : record.length = tracer.data.length
-        track_stats
+        persist_final_record
+        @finalized = true
+        finish_wrapup
+        true
       rescue StandardError => e
         handle_error(e, :wrapup)
       end
 
       private
 
+      def persist_final_record
+        return ignore_wrapup if tracer.ignore
+        return unless persistence? || config.stats_config
+
+        finalize_record
+        persistence? ? persist_wrapup : record.length = tracer.data.length
+      end
+
+      def finish_wrapup
+        cleanup_artifacts if persistence? && (!tracer.ignore || live?)
+        track_stats unless tracer.ignore
+      end
+
       def persist_wrapup
         drain
-        write_part unless @pending.empty? && @pending_artifacts.empty?
+        write_part unless pending_empty?
         live? ? index_driver.update(record) : index_driver.create(record)
-        cleanup_artifacts
+      end
+
+      def pending_empty?
+        @pending.empty? && @pending_artifacts.empty?
       end
 
       def track_stats
@@ -76,7 +98,7 @@ module Trifle
         return if @stats_attempted
 
         @stats_attempted = true
-        Stats.track(record, config.stats_config)
+        Stats.track(record, config.stats_config, trace_config: config)
       end
 
       def index_driver
@@ -166,6 +188,8 @@ module Trifle
       rescue Errno::ENOENT
         nil
       rescue SystemCallError => e
+        return config.handle_recording_error(e, 'artifact cleanup') if config.error_mode
+
         warn "Trifle::Traces artifact cleanup failed for #{path}: #{e.class}: #{e.message}"
       end
 
@@ -230,19 +254,26 @@ module Trifle
       end
 
       def ignore_wrapup
-        return unless live?
+        return unless persistence? && live?
 
         index_driver.delete(record.reference) if index_driver.capabilities[:delete]
         begin
           data_driver.delete(record)
-        rescue StandardError
+        rescue StandardError => e
+          return config.handle_recording_error(e, 'artifact purge') if config.error_mode
+
           nil # best-effort purge; the index entry is already gone
         end
-        cleanup_artifacts
       end
 
       def handle_error(error, phase)
-        config.error_handler.call(error, tracer, phase)
+        unless config.error_mode
+          config.error_handler.call(error, tracer, phase)
+          return
+        end
+
+        config.handle_recording_error(error, "#{phase} persistence")
+        false
       end
     end
   end

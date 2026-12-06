@@ -4,21 +4,17 @@ module Trifle
   module Traces
     module Middleware
       class Rack
+        include Lifecycle
+
         def initialize(app)
           @app = app
         end
 
         def call(env)
-          # TODO: set up key
-          # Trifle::Traces.tracer = Trifle::Traces.default.tracer_class.new
-          @status, @headers, @response = @app.call(env)
-        rescue => e # rubocop:disable Style/RescueStandardError
-          Trifle::Traces.tracer&.trace("Exception: #{e}", state: :error)
-          Trifle::Traces.tracer&.fail!
-          raise e
+          previous = Traces.tracer
+          with_tracer_wrapup { @app.call(env) }
         ensure
-          Trifle::Traces.tracer&.wrapup
-          [@status, @headers, @response]
+          Traces.tracer = previous
         end
       end
     end

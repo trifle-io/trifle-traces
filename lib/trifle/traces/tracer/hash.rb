@@ -14,9 +14,7 @@ module Trifle
           @reference = reference
           set_defaults!
 
-          trace("Tracer has been initialized for #{key}")
-          liftoff
-          @reference ||= @dispatcher.reference
+          initialize_trace
         end
 
         def set_defaults!
@@ -53,22 +51,15 @@ module Trifle
           parts.count.times.map { |i| parts[0..i].join('/') }
         end
 
-        def trace(message, state: :success, head: false) # rubocop:disable Metrics/MethodLength
-          dump_message("#{message}#{@block_begin_suffix if block_given?}", type: head ? :head : :text, state: state)
-          if block_given?
-            increase
-            result = yield
-          end
-        rescue StandardError => e
-          raise e
-        ensure
-          if block_given?
-            decrease
-            dump_message("#{message}#{@block_end_suffix}", type: :text, state: e ? :error : state)
-            dump_result(result)
-          end
+        def trace(message, state: :success, head: false, &block)
+          return block&.call if recording_stopped?
+
+          captured = capture_message(message, state, head, block)
+          return block&.call unless captured
+          return trace_block(captured, state, &block) if block
+
           bump
-          result
+          nil
         end
 
         def dump_message(message, type:, state:)
@@ -101,28 +92,42 @@ module Trifle
         end
 
         def tag(tag)
-          @tags << tag
+          return if recording_stopped?
+          return unless config.record_operation(:tag) { @tags << tag }
+
           bump
           tag
         end
 
         def artifact(name, path, cleanup: true)
-          @data << { at: now, message: name, state: :success, type: :media, size: File.size(path) }
-          @artifacts << path
-          @artifact_queue << { name: name, path: path, cleanup: cleanup }
+          return if recording_stopped?
+
+          captured = config.record_operation(:artifact) do
+            @data << { at: now, message: name, state: :success, type: :media, size: File.size(path) }
+            @artifacts << path
+            @artifact_queue << { name: name, path: path, cleanup: cleanup }
+          end
+          return unless captured
+
           bump
           path
         end
 
         def fail!
+          return if recording_stopped?
+
           @state = :error
         end
 
         def warn!
+          return if recording_stopped?
+
           @state = :warning
         end
 
         def success!
+          return if recording_stopped?
+
           @state = :success
         end
 
@@ -135,35 +140,112 @@ module Trifle
         end
 
         def ignore!
+          return if recording_stopped?
+
           @ignore = true
         end
 
         def liftoff
-          @dispatcher = config.dispatcher_for(self)
+          @dispatcher = config.record_operation('dispatcher startup') { config.dispatcher_for(self) }
+          return disable_recording unless @dispatcher
           return if mode == :deferred
 
-          @bumped_at = now
-          @dispatcher.liftoff
+          @bumped_at = config.record_operation('bump scheduling') { now }
+          return disable_recording unless @bumped_at
+
+          return disable_recording if @dispatcher.liftoff == false
+
           config.on_liftoff(self)
         end
 
         def bump
-          return if mode == :deferred
-          return unless @bumped_at && @bumped_at <= now - config.bump_every
+          return if recording_stopped? || mode == :deferred
+          return unless config.record_operation('bump scheduling') { schedule_bump }
 
-          @bumped_at = now
-          @dispatcher.bump
+          return if @dispatcher.bump == false
+
           config.on_bump(self)
         end
 
         def wrapup
+          return if recording_stopped?
+
           success! if running?
-          @dispatcher.wrapup
-          config.on_wrapup(self)
+          persisted = @dispatcher.wrapup
+          return config.on_wrapup(self) unless config.error_mode
+
+          @closed = true
+          config.on_wrapup(self) if persisted
+        ensure
+          close_finalized_trace
         end
 
         def trace_record
-          @dispatcher.record
+          @dispatcher&.record
+        end
+
+        private
+
+        def initialize_trace
+          captured = config.record_operation('trace startup') do
+            trace("Tracer has been initialized for #{key}")
+            true
+          end
+          return disable_recording unless captured
+
+          liftoff
+          @reference = @dispatcher&.reference if @reference.nil?
+        end
+
+        def close_finalized_trace
+          @closed = true if config.error_mode && @dispatcher&.finalized?
+        end
+
+        def recording_stopped?
+          @disabled || @closed
+        end
+
+        def disable_recording
+          @disabled = true
+          @dispatcher = nil
+          @data = []
+        end
+
+        def schedule_bump
+          return unless @bumped_at && @bumped_at <= now - config.bump_every
+
+          @bumped_at = now
+        end
+
+        def capture_message(message, state, head, block)
+          config.record_operation(:trace) do
+            text = message.to_s
+            dump_message("#{text}#{@block_begin_suffix if block}", type: head ? :head : :text, state: state)
+            text
+          end
+        end
+
+        def trace_block(message, state)
+          increase
+          begin
+            result = yield
+          rescue Exception => e # rubocop:disable Lint/RescueException
+            raise
+          ensure
+            finish_block(message, state, result, e)
+          end
+          result
+        end
+
+        def finish_block(message, state, result, application_error)
+          decrease
+          config.record_operation(:trace) do
+            dump_message("#{message}#{@block_end_suffix}", type: :text, state: application_error ? :error : state)
+            dump_result(result)
+          end
+          bump
+        rescue StandardError
+          raise unless application_error
         end
       end
     end

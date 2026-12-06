@@ -16,17 +16,10 @@ module Trifle
         end
 
         module InstanceMethods
-          def with_trifle_traces
-            Trifle::Traces.tracer = Trifle::Traces.default.tracer_class.new(
-              key: trace_key, meta: trace_meta, mode: trace_mode
-            )
-            yield
-          rescue => e # rubocop:disable Style/RescueStandardError
-            Trifle::Traces.tracer.trace("Exception: #{e}", state: :error)
-            Trifle::Traces.tracer.fail!
-            raise e
-          ensure
-            Trifle::Traces.tracer.wrapup
+          include Lifecycle
+
+          def with_trifle_traces(&action)
+            with_bound_tracer(method(:build_trifle_tracer), &action)
           end
 
           def trace_key
@@ -39,6 +32,15 @@ module Trifle
 
           def trace_mode
             nil # defaults to config.default_mode; override per controller
+          end
+
+          private
+
+          def build_trifle_tracer
+            config = Traces.default
+            config.record_operation('controller trace startup') do
+              config.tracer_class.new(key: trace_key, meta: trace_meta, mode: trace_mode)
+            end
           end
         end
       end

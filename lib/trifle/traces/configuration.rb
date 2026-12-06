@@ -9,6 +9,28 @@ module Trifle
                     :default_mode, :payload_size_limit, :error_handler,
                     :context, :retention, :stats_config
       attr_writer :index_driver, :data_driver
+      attr_reader :error_mode
+
+      def error_mode=(mode)
+        unless [nil, :suppress, :log, :raise].include?(mode)
+          raise ArgumentError, 'error_mode must be :suppress, :log, :raise, or nil'
+        end
+
+        @error_mode = mode
+      end
+
+      def record_operation(operation, fallback: nil)
+        yield
+      rescue StandardError => e
+        handle_recording_error(e, operation)
+        fallback
+      end
+
+      def handle_recording_error(error, operation)
+        raise error if error_mode.nil? || error_mode == :raise
+
+        log_recording_error(error, operation) if error_mode == :log
+      end
 
       DEFAULT_ERROR_HANDLER = lambda do |error, _tracer, phase|
         raise error unless phase == :bump
@@ -57,21 +79,15 @@ module Trifle
       end
 
       def on_liftoff(tracer)
-        @callbacks.fetch(:liftoff, []).map do |c|
-          c.call(tracer)
-        end
+        run_callbacks(:liftoff, tracer)
       end
 
       def on_bump(tracer)
-        @callbacks.fetch(:bump, []).map do |c|
-          c.call(tracer)
-        end
+        run_callbacks(:bump, tracer)
       end
 
       def on_wrapup(tracer)
-        @callbacks.fetch(:wrapup, []).map do |c|
-          c.call(tracer)
-        end
+        run_callbacks(:wrapup, tracer)
       end
 
       def on(event, &block)
@@ -79,6 +95,18 @@ module Trifle
       end
 
       private
+
+      def run_callbacks(event, tracer)
+        @callbacks.fetch(event, []).map do |callback|
+          record_operation("#{event} callback") { callback.call(tracer) }
+        end
+      end
+
+      def log_recording_error(error, operation)
+        Kernel.warn "Trifle::Traces #{operation} failed: #{error.class}: #{error.message}"
+      rescue StandardError
+        nil
+      end
 
       def resolve(value, tracer)
         value.respond_to?(:call) ? value.call(tracer) : value
