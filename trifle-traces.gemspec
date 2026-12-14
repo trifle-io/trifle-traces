@@ -29,12 +29,16 @@ Gem::Specification.new do |spec|
   spec.require_paths = ['lib']
 
   spec.add_development_dependency('aws-sdk-s3', '~> 1.0')
+  spec.add_development_dependency('benchmark')
   spec.add_development_dependency('bundler', '~> 2.1')
   spec.add_development_dependency('byebug', '>= 0')
   spec.add_development_dependency('mongo', '~> 2.0')
+  spec.add_development_dependency('ostruct')
   spec.add_development_dependency('pg', '~> 1.4')
   spec.add_development_dependency('rake', '~> 13.0')
   spec.add_development_dependency('rspec', '~> 3.2')
   spec.add_development_dependency('rubocop', '1.0.0')
   spec.add_development_dependency('trifle-stats', '~> 2.0')
+
+  spec.add_runtime_dependency('base64')
 end

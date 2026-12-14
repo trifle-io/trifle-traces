@@ -119,10 +119,11 @@ RSpec.describe Trifle::Traces::Tracer::Hash do
       end
       config.serializer_class = broken
 
+      payload = { answer: 42 }
       tracer = build_tracer
-      tracer.trace('block') { { answer: 42 } }
+      tracer.trace('block') { payload }
 
-      expect(tracer.data.last[:message]).to include('{:answer=>42}')
+      expect(tracer.data.last[:message]).to include(payload.inspect)
     end
   end
 
